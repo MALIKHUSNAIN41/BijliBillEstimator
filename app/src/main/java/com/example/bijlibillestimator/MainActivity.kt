@@ -1,194 +1,134 @@
 package com.example.bijlibillestimator
 
-import android.content.res.ColorStateList
-import android.graphics.Color
 import android.os.Bundle
-import android.widget.ProgressBar
-import android.widget.SeekBar
+import android.view.View
+import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.textfield.TextInputEditText
-import java.text.NumberFormat
-import java.util.Locale
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
-    private val wFans = 2.25
-    private val wLights = 0.45
-    private val wFridge = 4.50
-    private val wHeavy = 45.00
-    private val intercept = -38.00
+    private lateinit var predictor: BillMlPredictor
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContentView(R.layout.activity_main)
 
-        val sbFans = findViewById<SeekBar>(R.id.sbFans)
-        val sbLights = findViewById<SeekBar>(R.id.sbLights)
-        val sbFridge = findViewById<SeekBar>(R.id.sbFridge)
-        val sbHeavy = findViewById<SeekBar>(R.id.sbHeavy)
-
-        val tvFansLabel = findViewById<TextView>(R.id.tvFansLabel)
-        val tvLightsLabel = findViewById<TextView>(R.id.tvLightsLabel)
-        val tvFridgeLabel = findViewById<TextView>(R.id.tvFridgeLabel)
-        val tvHeavyLabel = findViewById<TextView>(R.id.tvHeavyLabel)
-
-        val etOldReading = findViewById<TextInputEditText>(R.id.etOldReading)
-        val etNewReading = findViewById<TextInputEditText>(R.id.etNewReading)
-        val btnMeterEstimate = findViewById<MaterialButton>(R.id.btnMeterEstimate)
-
-        val btnCalculate = findViewById<MaterialButton>(R.id.btnCalculate)
-        val tvStatusBadge = findViewById<TextView>(R.id.tvStatusBadge)
-        val tvBillAmount = findViewById<TextView>(R.id.tvBillAmount)
-        val tvUnitsSummary = findViewById<TextView>(R.id.tvUnitsSummary)
-        val tvMeterLimit = findViewById<TextView>(R.id.tvMeterLimit)
-        val pbLoadMeter = findViewById<ProgressBar>(R.id.pbLoadMeter)
-        val tvLoadBreakdown = findViewById<TextView>(R.id.tvLoadBreakdown)
-        val tvSmartTip = findViewById<TextView>(R.id.tvSmartTip)
-        val tvDeveloperCredit = findViewById<TextView>(R.id.tvDeveloperCredit)
-
-        val numFormat = NumberFormat.getNumberInstance(Locale.US)
-
-        fun calculateAjkBill(units: Int): Pair<Int, String> {
-            return when {
-                units <= 100 -> ((units * 3.0).roundToInt()) to "Rs. 3/unit slab"
-                units <= 300 -> (((100 * 3.0) + ((units - 100) * 5.0)).roundToInt()) to "Rs. 5/unit slab"
-                else -> (((100 * 3.0) + (200 * 5.0) + ((units - 300) * 6.0)).roundToInt()) to "Rs. 6/unit slab"
-            }
+        val rootView = findViewById<View>(android.R.id.content)
+        ViewCompat.setOnApplyWindowInsetsListener(rootView) { view, insets ->
+            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
+            insets
         }
 
-        fun renderBillSummary(
-            units: Int,
-            sourceLabel: String,
-            fanPct: Int,
-            lightFridgePct: Int,
-            heavyPct: Int
-        ) {
-            val (bill, rateLabel) = calculateAjkBill(units)
+        predictor = BillMlPredictor()
 
-            tvBillAmount.text = "Rs. ${numFormat.format(bill)}"
-            tvUnitsSummary.text = "$units kWh  •  $rateLabel  •  $sourceLabel"
-            tvMeterLimit.text = "$units / 700 Units"
-            pbLoadMeter.progress = min(700, units)
+        // Optional XML IDs (agar activity_main.xml mein hon to automatic connect ho jayenge)
+        val unitsInput = findOptionalView<EditText>("etUnits")
+            ?: findOptionalView<EditText>("etMeterUnits")
+        val loadFactorInput = findOptionalView<EditText>("etLoadFactor")
+        val actualBillInput = findOptionalView<EditText>("etActualBill")
+        val resultText = findOptionalView<TextView>("tvEstimatedBill")
+            ?: findOptionalView<TextView>("tvResult")
+        val estimateButton = findOptionalView<MaterialButton>("btnEstimateMeter")
+            ?: findOptionalView<MaterialButton>("btnEstimate")
+        val saveSampleButton = findOptionalView<MaterialButton>("btnSaveSample")
+        val developerCredit = findOptionalView<TextView>("tvDeveloperCredit")
 
-            when {
-                units <= 150 -> {
-                    tvStatusBadge.text = "SAFE USAGE"
-                    tvStatusBadge.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#064E3B"))
-                    tvStatusBadge.setTextColor(Color.parseColor("#6EE7B7"))
-                    pbLoadMeter.progressTintList = ColorStateList.valueOf(Color.parseColor("#22C55E"))
-                }
-                units <= 300 -> {
-                    tvStatusBadge.text = "MODERATE"
-                    tvStatusBadge.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0F2942"))
-                    tvStatusBadge.setTextColor(Color.parseColor("#00E5FF"))
-                    pbLoadMeter.progressTintList = ColorStateList.valueOf(Color.parseColor("#00E5FF"))
-                }
-                else -> {
-                    tvStatusBadge.text = "HIGH ALERT"
-                    tvStatusBadge.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#451A03"))
-                    tvStatusBadge.setTextColor(Color.parseColor("#FFB300"))
-                    pbLoadMeter.progressTintList = ColorStateList.valueOf(Color.parseColor("#FFB300"))
-                }
-            }
-
-            tvLoadBreakdown.text = "Fans: $fanPct%  |  Lights: $lightFridgePct%  |  Heavy: $heavyPct%"
-            tvSmartTip.text = when {
-                units > 300 -> "Smart Tip: 300+ slab shuru ho chuka hai; heavy appliances kam chalayein."
-                units > 200 -> "Smart Tip: Peak hours mein extra fans aur lights off rakhein."
-                else -> "Smart Tip: Aapka consumption balanced aur budget-friendly hai."
-            }
-            btnCalculate.text = "ESTIMATE BILL"
+        developerCredit?.setOnClickListener {
+            Toast.makeText(
+                this,
+                "Bijli Bill Estimator • Developed by Husnain Malik",
+                Toast.LENGTH_SHORT
+            ).show()
         }
 
-        fun syncLabels() {
-            tvFansLabel.text = "${sbFans.progress} hrs/day"
-            tvLightsLabel.text = "${sbLights.progress} hrs/day"
-            tvFridgeLabel.text = "${sbFridge.progress} hrs/day"
-            tvHeavyLabel.text = "${sbHeavy.progress} hrs/day"
-        }
+        estimateButton?.setOnClickListener {
+            val units = unitsInput?.text?.toString()?.trim()?.toDoubleOrNull()
+            if (units == null || units <= 0.0) {
+                Toast.makeText(this, "Valid units enter karein", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
 
-        fun runPrediction() {
-            val fans = sbFans.progress.toDouble()
-            val lights = sbLights.progress.toDouble()
-            val fridge = sbFridge.progress.toDouble()
-            val heavy = sbHeavy.progress.toDouble()
+            val loadFactor = loadFactorInput?.text?.toString()?.trim()?.toDoubleOrNull()
+                ?.coerceIn(0.8, 2.5)
+                ?: 1.15
 
-            val rawUnits = (wFans * fans) + (wLights * lights) + (wFridge * fridge) + (wHeavy * heavy) + intercept
-            val units = max(0, rawUnits.roundToInt())
-
-            val totalWeight = max(
-                1.0,
-                (fans * wFans) + (lights * wLights) + (fridge * wFridge) + (heavy * wHeavy)
+            val savedSamples = loadSavedSamples()
+            val predictedBill = estimateBillWithMl(
+                units = units,
+                loadFactor = loadFactor,
+                pastBills = savedSamples
             )
-            val fanPct = (((fans * wFans) / totalWeight) * 100).roundToInt()
-            val lightFridgePct = ((((lights * wLights) + (fridge * wFridge)) / totalWeight) * 100).roundToInt()
-            val heavyPct = (((heavy * wHeavy) / totalWeight) * 100).roundToInt()
 
-            renderBillSummary(units, "Load Model", fanPct, lightFridgePct, heavyPct)
+            val formatted = "Estimated Bill (ML): Rs. ${predictedBill.roundToInt()}"
+            resultText?.text = formatted
+            Toast.makeText(this, formatted, Toast.LENGTH_LONG).show()
         }
 
-        fun runMeterPrediction() {
-            val oldText = etOldReading.text?.toString()?.trim().orEmpty()
-            val newText = etNewReading.text?.toString()?.trim().orEmpty()
+        saveSampleButton?.setOnClickListener {
+            val units = unitsInput?.text?.toString()?.trim()?.toDoubleOrNull()
+            val actualBill = actualBillInput?.text?.toString()?.trim()?.toDoubleOrNull()
+            val loadFactor = loadFactorInput?.text?.toString()?.trim()?.toDoubleOrNull()
+                ?.coerceIn(0.8, 2.5)
+                ?: 1.15
 
-            val oldReading = oldText.toIntOrNull()
-            val newReading = newText.toIntOrNull()
-
-            if (oldReading == null || newReading == null) {
-                Toast.makeText(this, "Old aur New dono meter reading darj karein", Toast.LENGTH_SHORT).show()
-                return
+            if (units == null || units <= 0.0 || actualBill == null || actualBill <= 0.0) {
+                Toast.makeText(this, "Units aur actual bill dono enter karein", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
             }
 
-            if (newReading < oldReading) {
-                Toast.makeText(this, "New reading Old reading se kam nahi ho sakti", Toast.LENGTH_SHORT).show()
-                return
-            }
-
-            val units = newReading - oldReading
-            renderBillSummary(units, "Meter ($oldReading->$newReading)", 0, 0, 100)
+            saveBillSample(BillSample(units = units, loadFactor = loadFactor, actualBill = actualBill))
+            Toast.makeText(this, "Bill sample ML training ke liye save ho gaya", Toast.LENGTH_SHORT).show()
         }
+    }
 
-        val listener = object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                syncLabels()
-                if (fromUser) {
-                    btnCalculate.text = "ESTIMATE BILL *"
-                }
-            }
+    private fun estimateBillWithMl(
+        units: Double,
+        loadFactor: Double = 1.15,
+        pastBills: List<BillSample> = emptyList()
+    ): Double {
+        val trainingData = listOf(
+            BillSample(100.0, 1.0, 3400.0),
+            BillSample(200.0, 1.15, 7600.0),
+            BillSample(350.0, 1.3, 14800.0),
+            BillSample(500.0, 1.4, 23500.0)
+        ) + pastBills
 
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        predictor.train(trainingData)
+        return predictor.predictBill(units, loadFactor)
+    }
+
+    private fun saveBillSample(sample: BillSample) {
+        val prefs = getSharedPreferences("ml_bill_samples", MODE_PRIVATE)
+        val existing = prefs.getStringSet("samples", emptySet())?.toMutableSet() ?: mutableSetOf()
+        existing.add("${sample.units},${sample.loadFactor},${sample.actualBill}")
+        prefs.edit().putStringSet("samples", existing).apply()
+    }
+
+    private fun loadSavedSamples(): List<BillSample> {
+        val prefs = getSharedPreferences("ml_bill_samples", MODE_PRIVATE)
+        val rawSet = prefs.getStringSet("samples", emptySet()).orEmpty()
+        return rawSet.mapNotNull { entry ->
+            val parts = entry.split(",")
+            if (parts.size != 3) return@mapNotNull null
+            val units = parts[0].toDoubleOrNull() ?: return@mapNotNull null
+            val load = parts[1].toDoubleOrNull() ?: return@mapNotNull null
+            val bill = parts[2].toDoubleOrNull() ?: return@mapNotNull null
+            BillSample(units, load, bill)
         }
+    }
 
-        sbFans.setOnSeekBarChangeListener(listener)
-        sbLights.setOnSeekBarChangeListener(listener)
-        sbFridge.setOnSeekBarChangeListener(listener)
-        sbHeavy.setOnSeekBarChangeListener(listener)
-
-        syncLabels()
-        runPrediction()
-
-        btnCalculate.setOnClickListener { runPrediction() }
-        btnMeterEstimate.setOnClickListener { runMeterPrediction() }
-
-        tvDeveloperCredit.setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("About Bijli Bill Estimator")
-                .setMessage(
-                    "Developed by: HUSNAIN MALIK\n" +
-                            "Modes: Load Estimator + Meter Reading (New - Old)\n" +
-                            "AJK Domestic Slabs: 1-100 Rs. 3, 101-300 Rs. 5, 300+ Rs. 6\n" +
-                            "Note: Energy charges estimate hain; taxes aur adjustments alag ho sakte hain."
-                )
-                .setPositiveButton("OK", null)
-                .show()
-        }
+    @Suppress("UNCHECKED_CAST")
+    private fun <T : View> findOptionalView(resName: String): T? {
+        val resId = resources.getIdentifier(resName, "id", packageName)
+        return if (resId != 0) findViewById<T>(resId) else null
     }
 }
